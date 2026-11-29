@@ -50,7 +50,7 @@ python -B -m chaos.run_experiments catalog-failure
 
 Open Grafana at <http://localhost:3000> and search for **Verify Ops Monitoring**. Set the time range to the last five minutes. Prometheus target status is at <http://localhost:9090/targets>, and alert rules are at <http://localhost:9090/alerts>. Open <http://localhost:8002/> for live findings and saved experiment results. Finish with `docker compose --profile traffic stop locust`.
 
-## Reference workflow and Verify Ops extensions
+## Verify Ops workflow and architecture
 
 | Stage | Verify Ops implementation |
 | --- | --- |
@@ -63,7 +63,7 @@ Open Grafana at <http://localhost:3000> and search for **Verify Ops Monitoring**
 | Verify recovery | Write and read an item, compare its payload, check Redis readiness and wait for a fresh Prometheus scrape. Record the verdict separately from command completion. |
 | Deploy on AWS | The test workload ran on EC2, emitted application logs to CloudWatch and passed the Systems Manager restart command. |
 
-The reference uses a LangGraph approval interrupt; Verify Ops uses an expiring, single-use CLI approval file bound to the incident, action and container. Verify Ops currently supports restart and cache flush. Scale-out and deployment rollback appear among the reference's proposed actions, and its executor implements restart and flush. The Bedrock adapter in Verify Ops still needs a live invocation check. See [methodology and metrics](docs/methodology.md) for evaluation boundaries and reproduction commands.
+Verify Ops uses an expiring, single-use CLI approval file bound to the incident, action and container, and currently supports local API restart, scoped cache flush, and EC2 Systems Manager restart. The Bedrock adapter in Verify Ops still needs a live invocation check. See [methodology and metrics](docs/methodology.md) for evaluation boundaries and reproduction commands.
 
 ## Build checklist
 
