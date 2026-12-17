@@ -3,16 +3,19 @@ setlocal enabledelayedexpansion
 cd /d "%~dp0"
 title Verify Ops - Teacher Demo Runner
 
+set "PY=python"
+if exist ".venv\Scripts\python.exe" set "PY=.venv\Scripts\python.exe"
+
 :MENU
 cls
 echo ============================================================================
-echo   VERIFY OPS - TEACHER PRESENTATION & DEMO RUNNER
+echo   VERIFY OPS - TEACHER PRESENTATION AND DEMO RUNNER
 echo ============================================================================
 echo.
 echo   Select demo mode:
 echo     [1] Offline Evaluation Demo (Fast, No Docker needed)
 echo         - Runs Experiment Summary (19 fault runs across 7 scenarios)
-echo         - Runs Diagnosis & Root-Cause Ranking Evaluation
+echo         - Runs Diagnosis and Root-Cause Ranking Evaluation
 echo         - Runs Recovery Verification Replay (0 vs 2 false recoveries)
 echo.
 echo     [2] Full Live Chaos + Remediation Demo (Requires Docker Desktop)
@@ -22,27 +25,29 @@ echo         - Injects live 'catalog-failure' fault and records report
 echo         - Runs LangGraph diagnosis + dry-run approval preview
 echo.
 echo     [3] Stop Docker Stack (Cleanup)
+echo     [4] Run Live Fault + Diagnosis + Approval (If Docker is already running)
 echo     [0] Exit
 echo.
-set /p CHOICE="Enter choice (0-3): "
+set /p CHOICE="Enter choice (0-4): "
 
 if "%CHOICE%"=="1" goto OFFLINE
 if "%CHOICE%"=="2" goto LIVE
 if "%CHOICE%"=="3" goto STOP_DOCKER
+if "%CHOICE%"=="4" goto LIVE_EXPERIMENT
 if "%CHOICE%"=="0" exit /b 0
 goto MENU
 
 :OFFLINE
 cls
 echo ============================================================================
-echo   STEP 1/3: EXPERIMENT SUMMARY & DETECTION ACCURACY
+echo   STEP 1/3: EXPERIMENT SUMMARY AND DETECTION ACCURACY
 echo ============================================================================
 echo   [What to tell teacher]:
 echo   We ran 19 controlled fault experiments across 7 failure modes.
 echo   Rolling MAD + CUSUM achieves 0 false alerts on healthy baselines and
 echo   ranks the true root cause #1 in 18/19 runs (vs 4/19 for earliest signal).
 echo ----------------------------------------------------------------------------
-python -B -m evaluation.summarize
+%PY% -B -m evaluation.summarize
 echo.
 pause
 
@@ -54,7 +59,7 @@ echo   [What to tell teacher]:
 echo   The LangGraph agent receives only metrics, logs, and history (the injected
 echo   fault name is withheld). It achieves 18/19 root-cause accuracy.
 echo ----------------------------------------------------------------------------
-python -B -m evaluation.evaluate_diagnosis
+%PY% -B -m evaluation.evaluate_diagnosis
 echo.
 pause
 
@@ -67,7 +72,7 @@ echo   Standard error-rate checks falsely declare "recovered" in 2/5 failure
 echo   cases (Redis fallback and wrong payload returned). Verify Ops probes
 echo   write + read + payload match + Redis readiness + Prometheus scrape (0 false).
 echo ----------------------------------------------------------------------------
-python -B -m evaluation.replay_recovery
+%PY% -B -m evaluation.replay_recovery
 echo.
 pause
 goto MENU
@@ -104,6 +109,7 @@ echo   - http://localhost:9090    : Prometheus targets and alert rules
 echo.
 pause
 
+:LIVE_EXPERIMENT
 cls
 echo ============================================================================
 echo   LIVE DEMO STEP 2/5: INJECTING LIVE FAULT (catalog-failure)
@@ -112,7 +118,7 @@ echo   [What to tell teacher]:
 echo   Recording a 40s healthy baseline, injecting catalog-failure for 30s,
 echo   clearing the fault, and ranking root-cause candidates from Prometheus.
 echo ----------------------------------------------------------------------------
-python -B -m chaos.run_experiments catalog-failure
+%PY% -B -m chaos.run_experiments catalog-failure
 if errorlevel 1 (
     echo [ERROR] Fault experiment failed.
     pause
@@ -123,7 +129,7 @@ pause
 
 cls
 echo ============================================================================
-echo   LIVE DEMO STEP 3/5: DIAGNOSIS & HUMAN-IN-THE-LOOP DRY-RUN PREVIEW
+echo   LIVE DEMO STEP 3/5: DIAGNOSIS AND HUMAN-IN-THE-LOOP DRY-RUN PREVIEW
 echo ============================================================================
 for /f "delims=" %%F in ('powershell -NoProfile -Command "Get-ChildItem evaluation\catalog-failure-*.json | Where-Object Name -NotLike '*.bedrock-request.json' | Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName"') do set "LATEST_REPORT=%%F"
 
@@ -133,13 +139,13 @@ echo   [What to tell teacher]:
 echo   The runbook runs LangGraph diagnosis and creates a single-use, 10-minute
 echo   expiring .approval file bound to this report SHA-256 and container ID.
 echo ----------------------------------------------------------------------------
-python -B -m remediation.runbook "%LATEST_REPORT%" --action restart
+%PY% -B -m remediation.runbook "%LATEST_REPORT%" --action restart
 echo.
 pause
 
 cls
 echo ============================================================================
-echo   LIVE DEMO STEP 4/5: APPROVE REMEDIATION & VERIFY APPLICATION RECOVERY
+echo   LIVE DEMO STEP 4/5: APPROVE REMEDIATION AND VERIFY APPLICATION RECOVERY
 echo ============================================================================
 for /f "delims=" %%A in ('powershell -NoProfile -Command "Get-ChildItem evaluation\catalog-failure-*.approval | Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName"') do set "LATEST_PLAN=%%A"
 
@@ -147,7 +153,7 @@ echo Approval file: %LATEST_PLAN%
 echo.
 set /p APPROVE_NOW="Execute approved restart and verify recovery now? (Y/N): "
 if /i "%APPROVE_NOW%"=="Y" (
-    python -B -m remediation.runbook "%LATEST_REPORT%" --action restart --approve --plan "%LATEST_PLAN%"
+    %PY% -B -m remediation.runbook "%LATEST_REPORT%" --action restart --approve --plan "%LATEST_PLAN%"
 ) else (
     echo Skipped execution. You can also show --reject if desired.
 )

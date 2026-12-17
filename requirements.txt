@@ -2,3 +2,7 @@ fastapi
 uvicorn
 redis
 prometheus-client
+langgraph
+networkx
+opentelemetry-api
+opentelemetry-sdk

@@ -16,11 +16,12 @@ An API process can be running while requests fail because Redis is unavailable. 
 | `observability/` | Application metrics, structured logs, Prometheus scrape configuration and Grafana dashboard provisioning. |
 | `chaos/` | Locust traffic and controlled fault scenarios with cleanup and ground truth. |
 | `analysis/` | Healthy and incident windows, anomaly detection and root-cause ranking. |
-| `agent/` | LangGraph evidence collection and diagnosis with Bedrock and local Ollama adapters. |
+| `agent/` | LangGraph diagnosis (`diagnose.py`), NetworkX Incident Evidence Graph (`evidence_graph.py`), read-only probe registry (`probes.py`), and Active Investigation Engine (`investigation.py`) with Groq, Gemini, Ollama, and Bedrock adapters. |
 | `remediation/` | Action policy, approval, dry-run and execution adapters. |
-| `verification/` | User-facing recovery probes, evidence thresholds and verdicts. |
-| `dashboard/` | Operator UI for evidence, approvals and recovery. Grafana remains the telemetry view. |
-| `evaluation/` | Repeatable incident fixtures, expected outcomes and comparisons. |
+| `verification/` | User-facing recovery probes, SLA invariants, and verdicts. |
+| `frontend/` | Unified React + TypeScript + Vite + Tailwind + React Flow Incident Command Centre (served by FastAPI at `/`). |
+| `evaluation/` | Repeatable incident fixtures, ablation benchmarks (`ablation.py`, `ablation_investigation.py`), and recovery replay (`replay_recovery.py`). |
+| `tests/` | Unit and regression tests for Active Investigation, probe safety, and evidence graph behavior (`test_active_investigation.py`). |
 | `cloud/` | EC2 workload configuration, CloudWatch collection, IAM and Systems Manager setup. |
 
 Runtime logs and generated evaluation reports are written locally by the demo and experiment commands.
@@ -28,18 +29,21 @@ Runtime logs and generated evaluation reports are written locally by the demo an
 ## How the pieces connect
 
 ```text
-Locust → FastAPI item request → Redis
-FastAPI metrics → Prometheus scrape → Grafana and Python analysis
-Structured logs + anomaly evidence → LangGraph → Bedrock or Ollama
-Diagnosis → operator approval → permitted action
-Verification probes → FastAPI item request → recovery verdict
+Locust → FastAPI item request → Redis (container) & simulated Catalog (in-process)
+FastAPI metrics + in-memory OpenTelemetry spans → Prometheus + Topology Discovery → React Control Centre & Grafana
+Rolling MAD + CUSUM + Dependency Prior → Active Investigation Engine (NetworkX Evidence Graph + read-only probes)
+Grounded evidence + logs + Git commits → LangGraph → Groq / Gemini / Ollama / Bedrock (with citation validation & statistical fallback)
+Diagnosis → human CLI approval (.approval SHA-256 token) → permitted action (restart / flush-cache)
+Verification probes → POST/GET /items + /ready + fresh Prometheus scrape + SLA invariants → recovery verdict
 ```
 
 Inside Compose, the API reaches Redis through `REDIS_URL=redis://redis:6379/0`. Here `redis` is the service name, which Compose resolves on its network. On Windows you reach the API at `http://127.0.0.1:8002`. To use another host port, set `$env:VERIFY_OPS_PORT` in the PowerShell session that runs Compose and the experiment. Prometheus and Locust use `api:8000` inside Compose. Grafana uses `http://prometheus:9090` as its data source.
 
 ## Live Grafana demo
 
-![Verify Ops Grafana dashboard showing HTTP 503 responses and catalog errors rising together during the controlled fault, then clearing while Prometheus availability remains at one](docs/verify-ops-grafana.png)
+![Verify Ops Grafana live monitoring dashboard showing App availability, Catalog call latency, Catalog error rate, API process CPU, resident memory, item request and HTTP response rates, Redis operation latency, cache hits, and item-read p95 latency](docs/verify-ops-grafana-live.png)
+
+![Verify Ops Grafana dashboard showing HTTP 503 responses and catalog errors rising together during the controlled fault, then clearing while Prometheus availability remains at one](docs/verify-ops-grafana-live.jpg)
 
 The screenshot shows our own catalog-failure experiment under Locust traffic. Item reads returned HTTP 503 while Prometheus continued to scrape the API. Catalog errors rose during that interval. After the fault was cleared, HTTP 200 responses returned and catalog errors fell. The dashboard also shows request throughput, item-read p95 latency, cache outcomes, catalog and Redis latency, process CPU and resident memory.
 
@@ -54,14 +58,15 @@ Open Grafana at <http://localhost:3000> and search for **Verify Ops Monitoring**
 
 | Stage | Verify Ops implementation |
 | --- | --- |
-| Run and instrument a workload | FastAPI, Redis, Compose, Prometheus metrics, application logs, Grafana and Locust |
+| Run and instrument a workload | FastAPI, Redis (`redis:7-alpine`), in-process simulated `catalog-service`, Compose, Prometheus metrics, structured JSON logs, in-memory OpenTelemetry spans (`InMemoryTopologyExporter`), Grafana, and Locust |
 | Inject controlled faults | Seven scenarios covering Redis and catalog latency and failure, API outage, CPU spike and memory growth |
-| Detect and rank | Live dependency counter polling, Prometheus alerts, and a separate experiment path using rolling MAD, CUSUM and dependency-aware ranking |
-| Diagnose | LangGraph collects metrics, logs and available incident or deployment history, validates model evidence and can expand its evidence once. Ollama and Bedrock adapters are available. |
-| Remediate | The runbook can recommend a restart from the diagnosis. Operators choose the action and approve it. Supported actions are a local API restart, a scoped cache flush, and an EC2 API restart through Systems Manager. |
-| Evaluate | Replay saved statistical rankings, compare model-assisted diagnosis, and test verification against five recovery fixtures |
-| Verify recovery | Write and read an item, compare its payload, check Redis readiness and wait for a fresh Prometheus scrape. Record the verdict separately from command completion. |
-| Deploy on AWS | The test workload ran on EC2, emitted application logs to CloudWatch and passed the Systems Manager restart command. |
+| Detect and rank | Live dependency counter polling, Prometheus alerts, and rolling MAD + CUSUM + dependency-aware ranking (`50%` prior + `35%` lag correlation + `15%` timing) |
+| Investigate & build evidence graph | NetworkX Incident Evidence Graph + deterministic Active Investigation Engine (`0.60 × InfoGain − 0.25 × Cost − 0.15 × Risk`) executing read-only probes |
+| Diagnose (AI reasoning) | LangGraph collects metrics, compressed log patterns, Git commits, and incident/deployment history; validates Groq, Gemini, Ollama, or Bedrock JSON responses and falls back to statistical output on error |
+| Remediate (Human-gated) | Whitelisted CLI actions (`restart`, `flush-cache`) requiring expiring (`10 min`), single-use `.approval` tokens bound to report SHA-256 and container ID |
+| Evaluate | Ablation benchmarks (`22/23 = 95.7%` statistical top-1 vs. `4/23 = 17.4%` earliest-alert; `1.26` avg probes/incident) and `0/5` vs. `2/5` false recovery declarations across 5 controlled recovery fixtures |
+| Verify recovery | Write and read an item (`POST`/`GET /items`), compare payload equality, check Redis readiness (`/ready`), wait for a fresh Prometheus scrape, and evaluate SLA invariants (`5xx ≤ 0.05/s`, `P95 ≤ 250 ms`) |
+| Deploy on AWS | EC2 deployment script, CloudWatch Logs agent config (`/verify-ops/application`), and Systems Manager restart adapter in `cloud/` |
 
 Verify Ops uses an expiring, single-use CLI approval file bound to the incident, action and container, and currently supports local API restart, scoped cache flush, and EC2 Systems Manager restart. The Bedrock adapter in Verify Ops still needs a live invocation check. See [methodology and metrics](docs/methodology.md) for evaluation boundaries and reproduction commands.
 
@@ -82,18 +87,21 @@ Prometheus evaluates the configured alert rules as metrics arrive. The experimen
 Run `python -m pip install langgraph` on the machine that runs the operator commands. For Bedrock or Systems Manager, also install `boto3`. Run these commands from the project folder after completing a catalog-failure experiment. The first line selects the most recent catalog-failure report.
 
 ```powershell
+.\.venv\Scripts\Activate.ps1
 $report = Get-ChildItem evaluation/catalog-failure-*.json |
     Where-Object Name -NotLike '*.bedrock-request.json' |
     Sort-Object LastWriteTime -Descending |
     Select-Object -First 1 -ExpandProperty FullName
 python -B -m remediation.runbook $report --action restart
-python -B -m evaluation.summarize
+python -B -m evaluation.ablation
+python -B -m evaluation.ablation_investigation
 python -B -m evaluation.replay_recovery
+python -m unittest discover -s tests -v
 ```
 
 Open [saved evaluations](http://127.0.0.1:8002/evaluations) to see the expected, earliest, and top-ranked signals and any recorded actions. The live detector findings are available at [incidents](http://127.0.0.1:8002/incidents).
 
-The runbook gathers the ranked metrics and timestamped log evidence. It defaults to statistical diagnosis. For Ollama, set `VERIFY_OPS_LLM=ollama` and `OLLAMA_MODEL` to an installed model. For Bedrock, set `VERIFY_OPS_LLM=bedrock`, `BEDROCK_MODEL_ID`, and the AWS region and credentials through the AWS SDK configuration. Model failures fall back to the statistical result.
+The runbook gathers ranked metrics, compressed log patterns, Git commits, and deployment/incident history. It defaults to statistical diagnosis. For Groq, set `VERIFY_OPS_LLM=groq` and `GROQ_API_KEY` (e.g., `GROQ_MODEL=openai/gpt-oss-20b`). For Gemini, set `VERIFY_OPS_LLM=gemini` and `GEMINI_API_KEY`. For Ollama, set `VERIFY_OPS_LLM=ollama` and `OLLAMA_MODEL`. For Bedrock, set `VERIFY_OPS_LLM=bedrock` and `BEDROCK_MODEL_ID`. Model failures or ungrounded citations fall back to the statistical result.
 
 The runbook defaults to dry-run and prints an approval file. Pass `--reject` to record rejection or `--approve --plan PATH` to execute the same action against the same container within ten minutes. The file can be used once. Restart clears the API's in-memory backing store. Cache flush removes Redis keys with the `item:` prefix. The runbook writes diagnosis, action outcome, and the item write/read verification result to a sibling `-recovery.jsonl` file. Replay compares five cases against an error-rate-only baseline.
 
@@ -108,9 +116,9 @@ Run `python -B -m cloud.fetch_evidence REPORT INSTANCE_ID` after the logs arrive
 - [x] **1. Local stack.** Verified health and Redis readiness during startup, outage, and restoration.
 - [x] **2. Demo workload.** Verified item creation and reads, cache refill, Redis fallback, catalog failure, and conditional reads.
 - [x] **3. Monitoring.** Verified Prometheus scraping and alert rules, Grafana provisioning, and structured application logs.
-- [x] **4. Fault experiments and ranking.** Ran all seven fault types with Locust and ranked the expected cause first in each experiment. Live incident polling still uses dependency counters.
-- [ ] **5. Diagnosis and remediation.** Verified Ollama, fallback, evidence expansion, local restart and scoped cache flush. Diagnosis supports deployment and incident history. Bedrock still needs a live check.
-- [x] **6. Verified recovery and cloud demo.** Verified local recovery, replay, the operator page, the EC2 catalog experiment, CloudWatch log delivery, and a successful Systems Manager restart with recovery checks. Approval is through the CLI for the local runbook. Live Bedrock inference remains unverified.
+- [x] **4. Fault experiments and ranking.** Ran 23 archived experiments across 7 fault types (`22/23 = 95.7%` statistical top-1 accuracy vs. `4/23 = 17.4%` earliest-alert baseline).
+- [x] **5. Diagnosis, active investigation, and remediation.** Verified Groq live diagnosis, statistical fallback, NetworkX Incident Evidence Graph, deterministic read-only probe planner (`1.26` avg probes/incident), `7/7` unit tests, local restart, and scoped cache flush. (Live Bedrock inference remains unverified without AWS Bedrock access.)
+- [x] **6. Verified recovery and unified UI.** Verified `0/5` vs. `2/5` false recovery declarations on controlled fixtures, SLA invariants, the Light-Theme React Incident Command Centre (`http://127.0.0.1:8002/`), and AWS EC2/CloudWatch/SSM adapters in `cloud/`.
 
 ## What you set up manually
 

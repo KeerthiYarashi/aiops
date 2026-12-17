@@ -66,7 +66,18 @@ def alignment(source: list[float], symptom: list[float]) -> float:
     return best
 
 
-def rank_signals(series: dict[str, list[float]]) -> dict:
+def rank_signals(
+    series: dict[str, list[float]],
+    custom_dependencies: dict[str, set[str]] | None = None,
+) -> dict:
+    dep_graph = {
+        key: set(val) | (custom_dependencies.get(key, set()) if custom_dependencies else set())
+        for key, val in DEPENDENCIES.items()
+    }
+    if custom_dependencies:
+        for key, val in custom_dependencies.items():
+            dep_graph.setdefault(key, set()).update(val)
+
     onsets = {}
     for name, values in series.items():
         onset = detect(values, name)
@@ -83,7 +94,7 @@ def rank_signals(series: dict[str, list[float]]) -> dict:
     candidates = []
     for name, onset in onsets.items():
         others = onsets.keys() - {name}
-        explains = others & DEPENDENCIES.get(name, set())
+        explains = others & dep_graph.get(name, set())
         prior = len(explains) / max(1, len(others))
         source = series[name]
         if name == MEMORY:

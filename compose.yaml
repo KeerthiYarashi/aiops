@@ -8,6 +8,11 @@ services:
       PROMETHEUS_URL: http://prometheus:9090
       LOG_FILE: /app/logs/app.jsonl
       VERIFY_OPS_EVALUATION_DIR: /app/evaluation
+      VERIFY_OPS_LLM: ${VERIFY_OPS_LLM:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-20b}
     volumes:
       - ./logs:/app/logs
       - ./evaluation:/app/evaluation:ro
